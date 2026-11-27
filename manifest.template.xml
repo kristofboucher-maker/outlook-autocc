@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Auto CC: Outlook add-in manifest (add-in only XML manifest).
-     Template: make_manifest.py fills in {{BASE}}, {{ORIGIN}} and {{VERSION}}.
+     Template: make_manifest.py fills in the BASE, ORIGIN and VERSION placeholders.
      Event-based activation (OnNewMessageCompose + OnMessageSend) needs new Outlook
      for Mac 16.65+, new Outlook for Windows or Outlook on the web. -->
 <OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
