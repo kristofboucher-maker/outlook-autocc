@@ -30,6 +30,10 @@
         };
       }
       var item = { to: field("to"), cc: field("cc"), bcc: field("bcc") };
+      state.bar = null;
+      item.notificationMessages = {
+        replaceAsync: function (key, details, cb) { state.bar = details; cb({ status: "succeeded" }); }
+      };
       if (!opts.noSession) {
         item.sessionData = {
           setAsync: function (k, v, cb) { state.session[k] = v; cb({ status: "succeeded" }); },
@@ -46,6 +50,7 @@
     var settingsThrow = false;
     window.Office = {
       AsyncResultStatus: { Succeeded: "succeeded", Failed: "failed" },
+      MailboxEnums: { ItemNotificationMessageType: { InformationalMessage: "info", ErrorMessage: "error" } },
       actions: { associate: function () {} },
       context: {
         roamingSettings: {
@@ -86,6 +91,8 @@
       var m = makeItem();
       return run(onNewMessageComposeHandler, m).then(function () {
         check("new message: both in CC", same(m.state.cc, [A, B]), JSON.stringify(m.state.cc));
+        var bar = m.state.bar || {};
+        check("new message: info bar names both", bar.type === "info" && bar.message.indexOf(A) >= 0 && bar.message.indexOf(B) >= 0 && bar.icon === "Icon.16", JSON.stringify(bar));
       });
     },
     function () { // 2. Reply to A (A in To, different case): only B added
@@ -100,6 +107,7 @@
       var m = makeItem({ cc: [A], bcc: [B] });
       return run(onNewMessageComposeHandler, m).then(function () {
         check("already there (CC + BCC): no add call", m.state.adds === 0, "adds=" + m.state.adds);
+        check("already there: no bar", m.state.bar === null, JSON.stringify(m.state.bar));
       });
     },
     function () { // 4. Send with both present
@@ -174,7 +182,9 @@
       settings = { ccAddresses: [A, B] };
       var m = makeItem({ failAdd: true });
       return run(onNewMessageComposeHandler, m).then(function () {
-        check("open-time add fails: completes quietly", m.state.cc.length === 0, JSON.stringify(m.state.cc));
+        check("open-time add fails: completes", m.state.cc.length === 0, JSON.stringify(m.state.cc));
+        var bar = m.state.bar || {};
+        check("open-time add fails: error bar with reason", bar.type === "error" && /add failed/.test(bar.message), JSON.stringify(bar));
       });
     },
     function () { // 13. Settings throw right away: both events still complete (no hang)

@@ -41,6 +41,14 @@ message, reply and forward, and checks again at Send.
 
 ## Updating
 
-Change files in `docs/`, publish them, then raise the version
-(`python make_manifest.py <address> 1.0.0.1`) and re-add the manifest the same way, so Outlook
-drops its cached copy.
+Change files in `docs/`, publish them, then raise the version everywhere it appears:
+`AUTOCC_VERSION` in `autocc.js`, the `?v=` on the `autocc.js` script tags in `commands.html` and
+`settings.html`, and the manifest (`python make_manifest.py <address> 1.0.0.2`). Re-add the
+manifest the same way, so Outlook drops its cached copy. The settings pane shows the version it runs.
+
+## Troubleshooting
+
+- `commands.html` must call `Office.onReady()`. Without it, Outlook can wait forever on the
+  background page ("Auto CC is taking longer than expected" at Send, nothing at open).
+- A bar at the top of the message says what happened: "Auto CC added … in CC", or the error.
+  No bar and no CC on a new message means the background page never ran.

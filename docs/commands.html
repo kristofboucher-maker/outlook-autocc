@@ -5,7 +5,11 @@
   <title>Auto CC</title>
   <!-- Outlook loads this page in the background to run the Auto CC events. -->
   <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
-  <script src="autocc.js"></script>
+  <script src="autocc.js?v=1.0.0.1"></script>
+  <script>
+    // Tells Outlook this page is ready; without it the events may never be delivered.
+    Office.onReady(function () {});
+  </script>
 </head>
 <body></body>
 </html>

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Auto CC</title>
   <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
-  <script src="autocc.js"></script>
+  <script src="autocc.js?v=1.0.0.1"></script>
   <style>
     body { font: 14px/1.45 -apple-system, "Segoe UI", sans-serif; margin: 16px; color: #1f2328; }
     h1 { font-size: 18px; margin: 0 0 12px; }
@@ -38,6 +38,7 @@
   <p id="status" role="status"></p>
   <p class="small">The list is saved in the add-in's settings, inside your own mailbox.
     This add-in only edits the message you are writing; it never sends anything anywhere.</p>
+  <p class="small" id="ver"></p>
 
   <script>
     Office.onReady(function () {
@@ -50,6 +51,7 @@
       }
 
       list.value = autoccAddresses().join("\n");
+      document.getElementById("ver").textContent = "Version " + AUTOCC_VERSION;
 
       document.getElementById("save").onclick = function () {
         var entries = list.value.split(/[\s,;]+/).filter(Boolean);

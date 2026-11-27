@@ -11,7 +11,28 @@
  * never sends anything anywhere: it only edits the message you are writing.
  */
 
+var AUTOCC_VERSION = "1.0.0.1";   // keep in step with the manifest version
 var AUTOCC_KEY = "ccAddresses";   // roaming setting: array of addresses
+
+function autoccErrorText(e) {
+  if (!e) return "unknown error";
+  return String(e.message || e.name || e);
+}
+
+// Shows a short bar at the top of the message. A nicety: it never breaks anything.
+function autoccNotify(item, text, isError) {
+  try {
+    if (!item || !item.notificationMessages || !Office.MailboxEnums) return Promise.resolve();
+    var types = Office.MailboxEnums.ItemNotificationMessageType;
+    var details = isError
+      ? { type: types.ErrorMessage, message: text.slice(0, 150) }
+      : { type: types.InformationalMessage, message: text.slice(0, 150), icon: "Icon.16", persistent: false };
+    return autoccCall(function (cb) { item.notificationMessages.replaceAsync("autocc", details, cb); })
+      .catch(function () {});
+  } catch (e) {
+    return Promise.resolve();
+  }
+}
 
 function autoccIsEmail(text) {
   return /^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(text);
@@ -84,13 +105,20 @@ function autoccFinisher(event) {
 // Runs when a new message, reply or forward opens.
 function onNewMessageComposeHandler(event) {
   var finish = autoccFinisher(event);
+  var item = null;
   try {
-    autoccApply(Office.context.mailbox.item)
-      .catch(function (e) { console.error("Auto CC (open):", e); })
+    item = Office.context.mailbox.item;
+    autoccApply(item)
+      .then(function (added) {
+        if (added.length) return autoccNotify(item, "Auto CC added " + added.join(", ") + " in CC.");
+      }, function (e) {
+        console.error("Auto CC (open):", e);
+        return autoccNotify(item, "Auto CC couldn't add the CCs: " + autoccErrorText(e), true);
+      })
       .then(function () { finish(); });
   } catch (e) {
     console.error("Auto CC (open):", e);
-    finish();
+    autoccNotify(item, "Auto CC error: " + autoccErrorText(e), true).then(function () { finish(); });
   }
 }
 
