@@ -1,0 +1,117 @@
+/*
+ * Auto CC (Outlook add-in)
+ *
+ * Every message you send (new, reply or forward) gets the addresses saved in
+ * the add-in's settings in CC, unless they are already on it (To, CC or BCC).
+ * They are added when the message opens, so you see them, and again at Send
+ * if they went missing.
+ *
+ * The addresses are kept in the add-in's roaming settings, which Outlook
+ * stores in your own mailbox. This file holds no addresses, and the add-in
+ * never sends anything anywhere: it only edits the message you are writing.
+ */
+
+var AUTOCC_KEY = "ccAddresses";   // roaming setting: array of addresses
+
+function autoccIsEmail(text) {
+  return /^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(text);
+}
+
+function autoccAddresses() {
+  var raw = Office.context.roamingSettings.get(AUTOCC_KEY);
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map(function (a) { return String(a).trim(); })
+    .filter(autoccIsEmail);
+}
+
+// Turns one of Office's callback APIs into a Promise.
+function autoccCall(start) {
+  return new Promise(function (resolve, reject) {
+    start(function (result) {
+      if (result.status === Office.AsyncResultStatus.Succeeded) resolve(result.value);
+      else reject(result.error);
+    });
+  });
+}
+
+// The saved addresses that are not already on the message (To, Cc or Bcc).
+function autoccMissing(item, addresses) {
+  return Promise.all([
+    autoccCall(function (cb) { item.to.getAsync(cb); }),
+    autoccCall(function (cb) { item.cc.getAsync(cb); }),
+    autoccCall(function (cb) { item.bcc.getAsync(cb); })
+  ]).then(function (lists) {
+    var present = {};
+    lists.forEach(function (list) {
+      (list || []).forEach(function (r) {
+        present[String(r.emailAddress || "").toLowerCase()] = true;
+      });
+    });
+    var me = String(Office.context.mailbox.userProfile.emailAddress || "").toLowerCase();
+    return addresses.filter(function (a) {
+      var key = a.toLowerCase();
+      return !present[key] && key !== me;
+    });
+  });
+}
+
+function autoccAddCc(item, addresses) {
+  if (!addresses.length) return Promise.resolve();
+  return autoccCall(function (cb) { item.cc.addAsync(addresses, cb); });
+}
+
+// Adds the saved addresses that are missing. Resolves with the ones it added.
+function autoccApply(item) {
+  var addresses = autoccAddresses();
+  if (!addresses.length) return Promise.resolve([]);
+  return autoccMissing(item, addresses).then(function (missing) {
+    return autoccAddCc(item, missing).then(function () { return missing; });
+  });
+}
+
+// Runs when a new message, reply or forward opens.
+function onNewMessageComposeHandler(event) {
+  autoccApply(Office.context.mailbox.item)
+    .catch(function (e) { console.error("Auto CC (open):", e); })
+    .then(function () { event.completed(); });
+}
+
+// Runs when you press Send.
+function onMessageSendHandler(event) {
+  var item = Office.context.mailbox.item;
+  var addresses = autoccAddresses();
+  if (!addresses.length) {
+    event.completed({ allowEvent: true });
+    return;
+  }
+  autoccMissing(item, addresses)
+    .then(function (missing) {
+      if (!missing.length) return { allowEvent: true };
+      // Missing at Send (removed by hand, an old draft, or the open-time
+      // step never ran): add them now, then send.
+      return autoccAddCc(item, missing).then(
+        function () { return { allowEvent: true }; },
+        function () {
+          return {
+            allowEvent: false,
+            errorMessage: "Auto CC couldn't add " + missing.join(", ") +
+              " in CC. Add them yourself, or choose Send Anyway."
+          };
+        }
+      );
+    })
+    .catch(function (e) {
+      // An add-in error must never stop your mail.
+      console.error("Auto CC (send):", e);
+      return { allowEvent: true };
+    })
+    .then(function (result) { event.completed(result); });
+}
+
+try {
+  Office.actions.associate("onNewMessageComposeHandler", onNewMessageComposeHandler);
+  Office.actions.associate("onMessageSendHandler", onMessageSendHandler);
+} catch (e) {
+  // The settings pane loads this file too; there the events are not used.
+}

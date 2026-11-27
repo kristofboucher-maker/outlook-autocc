@@ -1,0 +1,187 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>RUNNING</title>
+  <script>
+    // A fake Outlook, just enough for autocc.js. Not published (test/ stays local).
+    var ME = "me@firm.test";
+    var A = "Anna.Team@firm.test";
+    var B = "Ben.Team@firm.test";
+
+    function makeItem(opts) {
+      opts = opts || {};
+      var state = {
+        to: (opts.to || []).slice(), cc: (opts.cc || []).slice(), bcc: (opts.bcc || []).slice(),
+        session: Object.assign({}, opts.session || {}), adds: 0
+      };
+      function field(name) {
+        return {
+          getAsync: function (cb) {
+            if (opts.failGet) return cb({ status: "failed", error: { message: "get failed" } });
+            cb({ status: "succeeded", value: state[name].map(function (e) { return { emailAddress: e, displayName: e }; }) });
+          },
+          addAsync: function (list, cb) {
+            if (opts.failAdd) return cb({ status: "failed", error: { message: "add failed" } });
+            state.adds++;
+            Array.prototype.push.apply(state[name], list);
+            cb({ status: "succeeded" });
+          }
+        };
+      }
+      var item = { to: field("to"), cc: field("cc"), bcc: field("bcc") };
+      if (!opts.noSession) {
+        item.sessionData = {
+          setAsync: function (k, v, cb) { state.session[k] = v; cb({ status: "succeeded" }); },
+          getAsync: function (k, cb) {
+            if (k in state.session) cb({ status: "succeeded", value: state.session[k] });
+            else cb({ status: "failed", error: { message: "not found" } });
+          }
+        };
+      }
+      return { item: item, state: state };
+    }
+
+    var settings = {};
+    window.Office = {
+      AsyncResultStatus: { Succeeded: "succeeded", Failed: "failed" },
+      actions: { associate: function () {} },
+      context: {
+        roamingSettings: { get: function (k) { return settings[k]; }, set: function (k, v) { settings[k] = v; } },
+        mailbox: { userProfile: { emailAddress: ME }, item: null }
+      }
+    };
+  </script>
+  <script src="../docs/autocc.js"></script>
+</head>
+<body>
+<pre id="out"></pre>
+<script>
+  var lines = [];
+  var failures = 0;
+
+  function check(name, ok, detail) {
+    if (!ok) failures++;
+    lines.push((ok ? "PASS  " : "FAIL  ") + name + (ok ? "" : "  -> " + detail));
+  }
+
+  function run(handler, m) {
+    return new Promise(function (resolve) {
+      Office.context.mailbox.item = m.item;
+      handler({ completed: function (r) { resolve(r); } });
+    });
+  }
+
+  function same(list, expected) {
+    return JSON.stringify(list) === JSON.stringify(expected);
+  }
+
+  var cases = [
+    function () { // 1. New message: both added
+      settings = { ccAddresses: [A, B] };
+      var m = makeItem();
+      return run(onNewMessageComposeHandler, m).then(function () {
+        check("new message: both in CC", same(m.state.cc, [A, B]), JSON.stringify(m.state.cc));
+      });
+    },
+    function () { // 2. Reply to A (A in To, different case): only B added
+      settings = { ccAddresses: [A, B] };
+      var m = makeItem({ to: [A.toLowerCase()] });
+      return run(onNewMessageComposeHandler, m).then(function () {
+        check("reply to A: only B added", same(m.state.cc, [B]), JSON.stringify(m.state.cc));
+      });
+    },
+    function () { // 3. Reply-all that already has both: nothing added
+      settings = { ccAddresses: [A, B] };
+      var m = makeItem({ cc: [A], bcc: [B] });
+      return run(onNewMessageComposeHandler, m).then(function () {
+        check("already there (CC + BCC): no add call", m.state.adds === 0, "adds=" + m.state.adds);
+      });
+    },
+    function () { // 4. Send with both present
+      settings = { ccAddresses: [A, B] };
+      var m = makeItem({ cc: [A, B], session: { autoccHandled: "1" } });
+      return run(onMessageSendHandler, m).then(function (r) {
+        check("send, both present: allowed", r && r.allowEvent === true, JSON.stringify(r));
+        check("send, both present: no add", m.state.adds === 0, "adds=" + m.state.adds);
+      });
+    },
+    function () { // 5. B removed by hand after the open-time step: re-added at send
+      settings = { ccAddresses: [A, B] };
+      var m = makeItem();
+      return run(onNewMessageComposeHandler, m).then(function () {
+        m.state.cc = [A]; // you delete B from CC
+        return run(onMessageSendHandler, m);
+      }).then(function (r) {
+        check("removed by hand: allowed", r && r.allowEvent === true, JSON.stringify(r));
+        check("removed by hand: re-added at send", same(m.state.cc, [A, B]), JSON.stringify(m.state.cc));
+      });
+    },
+    function () { // 6. Old draft: open-time step never ran
+      settings = { ccAddresses: [A, B] };
+      var m = makeItem({ to: ["client@example.test"] });
+      return run(onMessageSendHandler, m).then(function (r) {
+        check("old draft: allowed", r && r.allowEvent === true, JSON.stringify(r));
+        check("old draft: both added at send", same(m.state.cc, [A, B]), JSON.stringify(m.state.cc));
+      });
+    },
+    function () { // 7. Old draft and adding fails: prompt
+      settings = { ccAddresses: [A, B] };
+      var m = makeItem({ failAdd: true });
+      return run(onMessageSendHandler, m).then(function (r) {
+        check("add fails at send: prompt shown", r && r.allowEvent === false && /Send Anyway/.test(r.errorMessage || ""), JSON.stringify(r));
+      });
+    },
+    function () { // 8. Reading recipients fails at send: never block
+      settings = { ccAddresses: [A, B] };
+      var m = makeItem({ failGet: true });
+      return run(onMessageSendHandler, m).then(function (r) {
+        check("read fails at send: allowed", r && r.allowEvent === true, JSON.stringify(r));
+      });
+    },
+    function () { // 9. Nothing saved: does nothing
+      settings = {};
+      var m = makeItem();
+      return run(onNewMessageComposeHandler, m).then(function () {
+        check("no settings, open: nothing added", m.state.cc.length === 0, JSON.stringify(m.state.cc));
+        return run(onMessageSendHandler, m);
+      }).then(function (r) {
+        check("no settings, send: allowed", r && r.allowEvent === true, JSON.stringify(r));
+      });
+    },
+    function () { // 10. Reply to A, B removed by hand: only B re-added at send
+      settings = { ccAddresses: [A, B] };
+      var m = makeItem({ to: [A] });
+      return run(onNewMessageComposeHandler, m).then(function () {
+        m.state.cc = [];
+        return run(onMessageSendHandler, m);
+      }).then(function (r) {
+        check("reply to A at send: only B added", r && r.allowEvent === true && same(m.state.cc, [B]), JSON.stringify(m.state.cc));
+      });
+    },
+    function () { // 11. Junk in settings is ignored; own address never added
+      settings = { ccAddresses: [" " + A + " ", "not-an-address", ME] };
+      var m = makeItem();
+      return run(onNewMessageComposeHandler, m).then(function () {
+        check("junk ignored, self skipped", same(m.state.cc, [A]), JSON.stringify(m.state.cc));
+      });
+    },
+    function () { // 12. Open-time add fails: the event still completes, nothing breaks
+      settings = { ccAddresses: [A, B] };
+      var m = makeItem({ failAdd: true });
+      return run(onNewMessageComposeHandler, m).then(function () {
+        check("open-time add fails: completes quietly", m.state.cc.length === 0, JSON.stringify(m.state.cc));
+      });
+    }
+  ];
+
+  cases.reduce(function (p, c) { return p.then(c); }, Promise.resolve())
+    .catch(function (e) { failures++; lines.push("ERROR " + (e && e.stack || e)); })
+    .then(function () {
+      lines.push(failures ? failures + " FAILED" : "ALL PASSED");
+      document.getElementById("out").textContent = lines.join("\n");
+      document.title = failures ? "FAILED" : "PASSED";
+    });
+</script>
+</body>
+</html>

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Auto CC</title>
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <script src="autocc.js"></script>
+  <style>
+    body { font: 14px/1.45 -apple-system, "Segoe UI", sans-serif; margin: 16px; color: #1f2328; }
+    h1 { font-size: 18px; margin: 0 0 12px; }
+    label { display: block; font-weight: 600; margin-bottom: 6px; }
+    textarea { width: 100%; box-sizing: border-box; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace;
+               padding: 8px; border: 1px solid #8c959f; border-radius: 6px; resize: vertical; }
+    .row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+    button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid #8c959f;
+             background: #f6f8fa; cursor: pointer; }
+    button.primary { background: #1f6f8b; border-color: #1f6f8b; color: #fff; }
+    #status { min-height: 1.5em; margin: 8px 0; }
+    #status.error { color: #b42318; }
+    .small { font-size: 12px; color: #57606a; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #1e1e1e; color: #e6e6e6; }
+      textarea { background: #2a2a2a; color: #e6e6e6; border-color: #555; }
+      button { background: #2d2d2d; color: #e6e6e6; border-color: #555; }
+      .small { color: #a0a0a0; }
+    }
+  </style>
+</head>
+<body>
+  <h1>Auto CC</h1>
+  <label for="list">Add these addresses in CC on every message (one per line):</label>
+  <textarea id="list" rows="4" spellcheck="false" autocapitalize="off"></textarea>
+  <div class="row">
+    <button id="save" class="primary" type="button">Save</button>
+    <button id="now" type="button">Add them to this message</button>
+  </div>
+  <p id="status" role="status"></p>
+  <p class="small">The list is saved in the add-in's settings, inside your own mailbox.
+    This add-in only edits the message you are writing; it never sends anything anywhere.</p>
+
+  <script>
+    Office.onReady(function () {
+      var list = document.getElementById("list");
+      var status = document.getElementById("status");
+
+      function say(text, isError) {
+        status.textContent = text;
+        status.className = isError ? "error" : "";
+      }
+
+      list.value = autoccAddresses().join("\n");
+
+      document.getElementById("save").onclick = function () {
+        var entries = list.value.split(/[\s,;]+/).filter(Boolean);
+        var bad = entries.filter(function (a) { return !autoccIsEmail(a); });
+        if (bad.length) { say("Not an email address: " + bad.join(", "), true); return; }
+        var seen = {};
+        var clean = entries.filter(function (a) {
+          var k = a.toLowerCase();
+          if (seen[k]) return false;
+          seen[k] = true;
+          return true;
+        });
+        Office.context.roamingSettings.set(AUTOCC_KEY, clean);
+        Office.context.roamingSettings.saveAsync(function (r) {
+          if (r.status === Office.AsyncResultStatus.Succeeded) {
+            list.value = clean.join("\n");
+            say(clean.length
+              ? "Saved. New messages will get " + clean.length + " address(es) in CC."
+              : "Saved. The list is empty, so Auto CC is off.");
+          } else {
+            say("Couldn't save: " + r.error.message, true);
+          }
+        });
+      };
+
+      document.getElementById("now").onclick = function () {
+        var item = Office.context.mailbox.item;
+        if (!item || !item.cc || !item.cc.addAsync) { say("Open a message you are writing first.", true); return; }
+        if (!autoccAddresses().length) { say("Save at least one address first.", true); return; }
+        autoccApply(item).then(function (added) {
+          say(added.length ? "Added: " + added.join(", ") : "They're already on this message.");
+        }, function (e) {
+          say("Couldn't add them: " + (e && e.message ? e.message : e), true);
+        });
+      };
+    });
+  </script>
+</body>
+</html>
