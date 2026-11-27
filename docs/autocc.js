@@ -70,22 +70,47 @@ function autoccApply(item) {
   });
 }
 
+// Calls event.completed exactly once, whatever happens.
+function autoccFinisher(event) {
+  var done = false;
+  return function (result) {
+    if (done) return;
+    done = true;
+    if (result === undefined) event.completed();
+    else event.completed(result);
+  };
+}
+
 // Runs when a new message, reply or forward opens.
 function onNewMessageComposeHandler(event) {
-  autoccApply(Office.context.mailbox.item)
-    .catch(function (e) { console.error("Auto CC (open):", e); })
-    .then(function () { event.completed(); });
+  var finish = autoccFinisher(event);
+  try {
+    autoccApply(Office.context.mailbox.item)
+      .catch(function (e) { console.error("Auto CC (open):", e); })
+      .then(function () { finish(); });
+  } catch (e) {
+    console.error("Auto CC (open):", e);
+    finish();
+  }
 }
 
 // Runs when you press Send.
 function onMessageSendHandler(event) {
-  var item = Office.context.mailbox.item;
-  var addresses = autoccAddresses();
-  if (!addresses.length) {
-    event.completed({ allowEvent: true });
-    return;
+  var finish = autoccFinisher(event);
+  try {
+    autoccSendCheck(Office.context.mailbox.item).then(finish);
+  } catch (e) {
+    // An add-in error must never stop your mail.
+    console.error("Auto CC (send):", e);
+    finish({ allowEvent: true });
   }
-  autoccMissing(item, addresses)
+}
+
+// Resolves with what to tell Outlook at Send.
+function autoccSendCheck(item) {
+  var addresses = autoccAddresses();
+  if (!addresses.length) return Promise.resolve({ allowEvent: true });
+  return autoccMissing(item, addresses)
     .then(function (missing) {
       if (!missing.length) return { allowEvent: true };
       // Missing at Send (removed by hand, an old draft, or the open-time
@@ -105,8 +130,7 @@ function onMessageSendHandler(event) {
       // An add-in error must never stop your mail.
       console.error("Auto CC (send):", e);
       return { allowEvent: true };
-    })
-    .then(function (result) { event.completed(result); });
+    });
 }
 
 try {
@@ -114,4 +138,5 @@ try {
   Office.actions.associate("onMessageSendHandler", onMessageSendHandler);
 } catch (e) {
   // The settings pane loads this file too; there the events are not used.
+  console.warn("Auto CC: could not register the event handlers here:", e);
 }

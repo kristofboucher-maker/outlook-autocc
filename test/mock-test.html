@@ -43,11 +43,15 @@
     }
 
     var settings = {};
+    var settingsThrow = false;
     window.Office = {
       AsyncResultStatus: { Succeeded: "succeeded", Failed: "failed" },
       actions: { associate: function () {} },
       context: {
-        roamingSettings: { get: function (k) { return settings[k]; }, set: function (k, v) { settings[k] = v; } },
+        roamingSettings: {
+          get: function (k) { if (settingsThrow) throw new Error("settings unavailable"); return settings[k]; },
+          set: function (k, v) { settings[k] = v; }
+        },
         mailbox: { userProfile: { emailAddress: ME }, item: null }
       }
     };
@@ -171,6 +175,18 @@
       var m = makeItem({ failAdd: true });
       return run(onNewMessageComposeHandler, m).then(function () {
         check("open-time add fails: completes quietly", m.state.cc.length === 0, JSON.stringify(m.state.cc));
+      });
+    },
+    function () { // 13. Settings throw right away: both events still complete (no hang)
+      settings = { ccAddresses: [A, B] };
+      settingsThrow = true;
+      var m = makeItem();
+      return run(onNewMessageComposeHandler, m).then(function (r) {
+        check("settings throw, open: completes", r === undefined, JSON.stringify(r));
+        return run(onMessageSendHandler, m);
+      }).then(function (r) {
+        settingsThrow = false;
+        check("settings throw, send: allowed, no hang", r && r.allowEvent === true, JSON.stringify(r));
       });
     }
   ];
